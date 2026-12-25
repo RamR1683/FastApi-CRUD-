@@ -20,6 +20,7 @@ client = MongoClient(URI) if URI else MongoClient()
 db = client["crud"]
 users, teams = db["users"], db["teams"]
 users.create_index("key", unique=True)  # blocks duplicate name + country
+teams.create_index("TeamName", unique=True)
 
 
 def make_key(name, country):
@@ -28,9 +29,11 @@ def make_key(name, country):
 
 def seed():
     """Safe to run many times: $setOnInsert never creates a second copy."""
-    for i, team in enumerate(["Alpha", "Bravo", "Charlie", "Delta", "Echo"], 1):
+    # only fill an empty team table, so deleted teams do not come back
+    names = [] if teams.count_documents({}) else ["Alpha", "Bravo", "Charlie", "Delta", "Echo"]
+    for i, team in enumerate(names, 1):
         teams.update_one({"_id": i}, {"$setOnInsert": {"TeamName": team}}, upsert=True)
-    if users.count_documents({}):
+    if users.count_documents({}) or teams.count_documents({"_id": {"$in": [1, 2, 3, 4, 5]}}) < 5:
         return
     first = ["Arun", "Priya", "John", "Emma", "Kenji", "Sofia", "Omar", "Lucas", "Mei", "Fatima"]
     last = ["Kumar", "Smith", "Tanaka", "Garcia", "Khan"]
@@ -56,6 +59,11 @@ class UserIn(BaseModel):
     region: str = Field(min_length=1, max_length=50)
     country: str = Field(min_length=1, max_length=50)
     teamid: int
+
+
+class TeamIn(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+    TeamName: str = Field(min_length=1, max_length=30)
 
 
 def out(doc):
@@ -100,6 +108,7 @@ def export_excel():
     other.append(["Teamid", "TeamName"])
     for t in list_teams():
         other.append([t["teamid"], t["TeamName"]])
+        other.cell(other.max_row, 2).data_type = "s"
     for ws in book:
         ws.freeze_panes = "A2"
         for col in "ABCDE"[:ws.max_column]:
@@ -114,6 +123,43 @@ def export_excel():
 @app.get("/api/teams")
 def list_teams():
     return [{"teamid": t["_id"], "TeamName": t["TeamName"]} for t in teams.find().sort("_id", 1)]
+
+
+@app.post("/api/teams", status_code=201)
+def create_team(team: TeamIn):
+    existing = list(teams.find())
+    if any(t["TeamName"].lower() == team.TeamName.lower() for t in existing):
+        raise HTTPException(409, "A team with this name already exists")
+    new_id = max((t["_id"] for t in existing), default=0) + 1
+    try:
+        teams.insert_one({"_id": new_id, "TeamName": team.TeamName})
+    except DuplicateKeyError:
+        raise HTTPException(409, "Could not save the team, please try again")
+    print("STORED TEAM:", new_id, team.TeamName, flush=True)
+    return {"teamid": new_id, "TeamName": team.TeamName}
+
+
+@app.put("/api/teams/{team_id}")
+def update_team(team_id: int, team: TeamIn):
+    if not teams.find_one({"_id": team_id}):
+        raise HTTPException(404, "Team not found")
+    if any(t["_id"] != team_id and t["TeamName"].lower() == team.TeamName.lower() for t in teams.find()):
+        raise HTTPException(409, "A team with this name already exists")
+    try:
+        teams.update_one({"_id": team_id}, {"$set": {"TeamName": team.TeamName}})
+    except DuplicateKeyError:
+        raise HTTPException(409, "A team with this name already exists")
+    print("UPDATED TEAM:", team_id, team.TeamName, flush=True)
+    return {"teamid": team_id, "TeamName": team.TeamName}
+
+
+@app.delete("/api/teams/{team_id}", status_code=204)
+def delete_team(team_id: int):
+    if users.count_documents({"teamid": team_id}):
+        raise HTTPException(409, "Move or delete this team's users first")
+    if not teams.delete_one({"_id": team_id}).deleted_count:
+        raise HTTPException(404, "Team not found")
+    print("DELETED TEAM:", team_id, flush=True)
 
 
 @app.get("/api/users")
