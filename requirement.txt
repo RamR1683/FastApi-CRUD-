@@ -2,3 +2,4 @@ fastapi
 jumonji
 uvicorn
 openpyxl
+pymongo
