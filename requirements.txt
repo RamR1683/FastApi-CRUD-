@@ -1,5 +1,5 @@
 fastapi
-jumonji
+jumonji==0.0.5
 uvicorn
 openpyxl
 pymongo
