@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>User management</title>
+<style>
+:root{--ink:#14302e;--side:#0f3d3a;--accent:#0e7c70;--bg:#eef3f2;--line:#d5e0de}
+*{box-sizing:border-box}
+body{margin:0;display:flex;min-height:100vh;font-family:system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+nav{width:220px;background:var(--side);color:#fff;padding:1.2rem;display:flex;flex-direction:column;gap:.4rem}
+nav a{color:#cfe5e2;text-decoration:none;padding:.6rem .8rem;border-radius:6px}
+nav a.on{background:var(--accent);color:#fff}
+main{flex:1;padding:1.5rem;min-width:0}
+header,.bar{display:flex;gap:.6rem;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.bar{justify-content:flex-start;margin-bottom:1rem}
+.page[hidden]{display:none}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1rem;margin-bottom:1rem}
+.card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:1rem}
+.card b{display:block;font-size:2rem;color:var(--accent)}
+input,select,button,.btn{font:inherit;padding:.45rem .75rem;border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);cursor:pointer;text-decoration:none}
+.main{background:var(--accent);border-color:var(--accent);color:#fff}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:.55rem;border-bottom:1px solid var(--line);white-space:nowrap}
+#chart div{display:flex;align-items:center;gap:.6rem;margin:.5rem 0}
+#chart span{width:5rem}#chart i{height:1.3rem;background:var(--accent);border-radius:4px}
+dialog{border:0;border-radius:10px}dialog form{display:grid;gap:.6rem;min-width:260px}
+#msg,#err{color:#b42318}#saved{color:#067647}
+@media(max-width:700px){body{display:block}nav{width:auto;flex-direction:row;flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<nav>
+  <h2>User management</h2>
+  <a href="#dashboard">Dashboard</a><a href="#users">Users</a><a href="#teams">Teams</a>
+  <a href="/api/db" target="_blank">Database records</a>
+</nav>
+<main>
+  <header><h1 id="title"></h1><a class="btn main" href="/api/export">Download Excel</a></header>
+  <p id="msg"></p><p id="saved" role="status"></p>
+
+  <section class="page" id="dashboard">
+    <div class="cards">
+      <div class="card">Total users<b id="nUsers"></b></div>
+      <div class="card">Teams<b id="nTeams"></b></div>
+      <div class="card">Countries<b id="nCountries"></b></div>
+      <div class="card">Regions<b id="nRegions"></b></div>
+    </div>
+    <div class="card"><h2>Users per team</h2><div id="chart"></div></div>
+  </section>
+
+  <section class="page card" id="users">
+    <div class="bar">
+      <input id="q" placeholder="Search name, region, country">
+      <select id="filter"></select>
+      <button class="main" id="add">Add user</button>
+      <span id="count"></span>
+    </div>
+    <div class="scroll"><table>
+      <thead><tr><th>Id</th><th>Name</th><th>Region</th><th>Country</th><th>Teamid</th><th>Actions</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+
+  <section class="page card" id="teams">
+    <div class="scroll"><table>
+      <thead><tr><th>Teamid</th><th>TeamName</th><th>Users</th></tr></thead>
+      <tbody id="teamRows"></tbody>
+    </table></div>
+  </section>
+</main>
+<dialog id="box"><form id="form">
+  <h2 id="heading"></h2>
+  <input name="name" placeholder="Name" required maxlength="80">
+  <input name="region" placeholder="Region" required maxlength="50">
+  <input name="country" placeholder="Country" required maxlength="50">
+  <label>Teamid <select name="teamid"></select></label>
+  <div id="err"></div>
+  <button class="main" id="save">Save user</button>
+  <button type="button" id="cancel">Cancel</button>
+</form></dialog>
+<script>
+const $ = id => document.getElementById(id);
+let users = [], teams = [], editId = null;
+
+async function api(path, method = "GET", body) {
+  const r = await fetch("/api/" + path, {method, headers: {"Content-Type": "application/json"},
+    body: body && JSON.stringify(body)});
+  if (r.status === 204) return;
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check the fields and try again");
+  return data;
+}
+function el(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+function row(body, values) {
+  const tr = $(body).insertRow();
+  values.forEach(v => tr.insertCell().textContent = v);
+  return tr;
+}
+function route() {
+  const id = ["users", "teams"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "dashboard";
+  document.querySelectorAll(".page").forEach(p => p.hidden = p.id !== id);
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.hash === "#" + id));
+  $("title").textContent = id[0].toUpperCase() + id.slice(1);
+}
+function render() {
+  const q = $("q").value.toLowerCase(), team = $("filter").value;
+  const list = users.filter(u => `${u.name} ${u.region} ${u.country}`.toLowerCase().includes(q)
+    && (!team || u.teamid == team));
+  $("count").textContent = `${list.length} of ${users.length} users`;
+  $("rows").replaceChildren();
+  for (const u of list) {
+    const td = row("rows", [u.id, u.name, u.region, u.country, u.teamid]).insertCell();
+    const edit = el("button", "Edit"), del = el("button", "Delete");
+    edit.onclick = () => openForm(u); del.onclick = () => remove(u);
+    td.append(edit, " ", del);
+  }
+  $("nUsers").textContent = users.length;
+  $("nTeams").textContent = teams.length;
+  $("nCountries").textContent = new Set(users.map(u => u.country.toLowerCase())).size;
+  $("nRegions").textContent = new Set(users.map(u => u.region.toLowerCase())).size;
+  const counts = teams.map(t => users.filter(u => u.teamid === t.teamid).length);
+  $("teamRows").replaceChildren(); $("chart").replaceChildren();
+  teams.forEach((t, i) => {
+    row("teamRows", [t.teamid, t.TeamName, counts[i]]);
+    const line = el("div", ""), bar = el("i", "");
+    bar.style.width = counts[i] / Math.max(...counts, 1) * 70 + "%";
+    line.append(el("span", t.TeamName), bar, String(counts[i]));
+    $("chart").append(line);
+  });
+}
+async function load() { users = await api("users"); $("msg").textContent = ""; render(); }
+function openForm(u) {
+  editId = u ? u.id : null;
+  $("form").reset(); $("err").textContent = "";
+  $("heading").textContent = u ? "Edit user" : "Add user";
+  if (u) for (const k of ["name", "region", "country", "teamid"]) $("form").elements[k].value = u[k];
+  $("box").showModal();
+}
+async function remove(u) {
+  if (!confirm(`Delete ${u.name}?`)) return;
+  try { await api("users/" + u.id, "DELETE"); $("saved").textContent = `Deleted user ${u.id}`; await load(); }
+  catch (e) { $("msg").textContent = e.message; }
+}
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  $("save").disabled = true;
+  const body = Object.fromEntries(new FormData($("form")));
+  body.teamid = Number(body.teamid);
+  try {
+    const done = await api(editId ? "users/" + editId : "users", editId ? "PUT" : "POST", body);
+    const s = await api("users/" + done.id);
+    $("saved").textContent = `Stored in database: Id ${s.id}, ${s.name}, Teamid ${s.teamid}`;
+    $("box").close(); await load();
+  } catch (x) { $("err").textContent = x.message; }
+  $("save").disabled = false;
+};
+$("add").onclick = () => openForm();
+$("cancel").onclick = () => $("box").close();
+$("q").oninput = $("filter").onchange = render;
+window.onhashchange = route;
+route();
+(async () => {
+  teams = await api("teams");
+  $("filter").add(new Option("All team ids", ""));
+  for (const t of teams) {
+    $("filter").add(new Option(t.teamid, t.teamid));
+    $("form").elements.teamid.add(new Option(t.teamid, t.teamid));
+  }
+  await load();
+})().catch(e => $("msg").textContent = e.message);
+</script>
+</body>
+</html>

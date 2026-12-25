@@ -1,0 +1,4 @@
+fastapi
+jumonji
+uvicorn
+openpyxl
